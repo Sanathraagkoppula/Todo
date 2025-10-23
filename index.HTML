@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dynamic To-Do + Live Clock + Google Calendar</title>
+  <style>
+    :root {
+      --bg: #f7f8fb;
+      --card: #fff;
+      --text: #0f1724;
+      --accent: #2563eb;
+    }
+    [data-theme='dark'] {
+      --bg: #0b1220;
+      --card: #071226;
+      --text: #dbeafe;
+      --accent: #60a5fa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, Segoe UI, Roboto, Arial;
+      color: var(--text);
+      background: linear-gradient(180deg, var(--bg), #e9efff);
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .app {
+      max-width: 720px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    h1 { margin: 0; font-size: 20px; }
+    .card {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 16px;
+      box-shadow: 0 6px 18px rgba(2, 6, 23, 0.08);
+    }
+    .todo-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      max-height: 320px;
+      overflow: auto;
+    }
+    .todo-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 6px;
+      border-radius: 8px;
+    }
+    .left { display: flex; gap: 10px; align-items: center; }
+    .btn {
+      border: 0;
+      padding: 8px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      background: var(--accent);
+      color: white;
+    }
+    input[type='text'] {
+      padding: 8px;
+      border-radius: 8px;
+      border: 1px solid #d1d5db;
+      flex: 1;
+    }
+    .small { font-size: 13px; color: gray; }
+    .clock { font-weight: 700; font-size: 18px; }
+    @media (max-width: 600px) {
+      .card { padding: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app" id="app" data-theme="light">
+    <!-- Header -->
+    <header>
+      <h1>To-Do + Live Clock + Calendar</h1>
+      <div style="display: flex; gap: 10px; align-items: center">
+        <div class="small" id="status">Ready</div>
+        <button class="btn" id="themeToggle">Dark</button>
+      </div>
+    </header>
+
+    <!-- Clock -->
+    <section class="card" style="text-align:center">
+      <div class="small">Live Clock</div>
+      <div class="clock" id="clock">--:--:--</div>
+      <div class="small" id="date">--</div>
+    </section>
+
+    <!-- To-Do Section -->
+    <section class="card">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px">
+        <div class="small">Your Tasks</div>
+        <div id="stats" style="font-weight: 700">0 tasks</div>
+      </div>
+
+      <form id="todoForm" style="display: flex; gap: 8px; margin-bottom: 12px">
+        <input type="text" id="todoInput" placeholder="Add new task..." />
+        <button class="btn" type="submit">Add</button>
+      </form>
+
+      <ul id="todoList" class="todo-list"></ul>
+    </section>
+
+    <!-- Google Calendar Section -->
+    <section class="card">
+      <div class="small">Google Calendar</div>
+      <div style="display:flex; gap:10px; margin-top:8px;">
+        <button id="authorize_button" class="btn">Connect Google</button>
+        <button id="signout_button" class="btn" style="display:none">Sign Out</button>
+      </div>
+      <div id="calendarEvents" style="margin-top:12px"></div>
+    </section>
+  </div>
+
+  <script src="https://apis.google.com/js/api.js"></script>
+  <script>
+    // Utility
+    const $ = s => document.querySelector(s);
+    const el = tag => document.createElement(tag);
+
+    // Theme toggle
+    const app = $('#app');
+    const themeToggle = $('#themeToggle');
+    const status = $('#status');
+    const savedTheme = localStorage.getItem('pageTheme') || 'light';
+    app.setAttribute('data-theme', savedTheme);
+    themeToggle.textContent = savedTheme === 'light' ? 'Dark' : 'Light';
+    themeToggle.addEventListener('click', () => {
+      const next = app.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+      app.setAttribute('data-theme', next);
+      localStorage.setItem('pageTheme', next);
+      themeToggle.textContent = next === 'light' ? 'Dark' : 'Light';
+    });
+
+    // Live clock
+    const clock = $('#clock');
+    const dateEl = $('#date');
+    function updateClock() {
+      const now = new Date();
+      clock.textContent = now.toLocaleTimeString();
+      dateEl.textContent = now.toDateString();
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    // To-Do app
+    const TODO_KEY = 'my_demo_todos_v1';
+    const todoForm = $('#todoForm');
+    const todoInput = $('#todoInput');
+    const todoList = $('#todoList');
+    const stats = $('#stats');
+    let todos = JSON.parse(localStorage.getItem(TODO_KEY) || '[]');
+
+    function saveTodos() {
+      localStorage.setItem(TODO_KEY, JSON.stringify(todos));
+      status.textContent = 'Saved ' + new Date().toLocaleTimeString();
+    }
+
+    function renderTodos() {
+      todoList.innerHTML = '';
+      todos.forEach((t, i) => {
+        const li = el('li');
+        li.className = 'todo-item';
+        const left = el('div');
+        left.className = 'left';
+        const chk = el('input');
+        chk.type = 'checkbox';
+        chk.checked = t.done;
+        chk.addEventListener('change', () => {
+          todos[i].done = chk.checked;
+          saveTodos();
+          renderTodos();
+        });
+        const span = el('span');
+        span.textContent = t.text;
+        if (t.done) span.style.textDecoration = 'line-through';
+        left.append(chk, span);
+
+        const del = el('button');
+        del.className = 'btn';
+        del.textContent = 'Delete';
+        del.addEventListener('click', () => {
+          todos.splice(i, 1);
+          saveTodos();
+          renderTodos();
+        });
+
+        li.append(left, del);
+        todoList.appendChild(li);
+      });
+      const total = todos.length;
+      const done = todos.filter(t => t.done).length;
+      stats.textContent = `${total} tasks — ${done} done`;
+    }
+
+    // Add To-Do and sync to Google Calendar
+    todoForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      const text = todoInput.value.trim();
+      if (!text) return;
+
+      todos.push({ text, done: false });
+      todoInput.value = '';
+      saveTodos();
+      renderTodos();
+
+      // Try to add event to Google Calendar if signed in
+      const auth = gapi.auth2.getAuthInstance();
+      if (auth && auth.isSignedIn.get()) {
+        try {
+          const event = {
+            summary: text,
+            start: { dateTime: new Date().toISOString(), timeZone: 'Asia/Kolkata' },
+            end: {
+              dateTime: new Date(new Date().getTime() + 60 * 60 * 1000).toISOString(),
+              timeZone: 'Asia/Kolkata'
+            },
+          };
+          await gapi.client.calendar.events.insert({
+            calendarId: 'primary',
+            resource: event,
+          });
+          status.textContent = '✅ Task added to Google Calendar!';
+        } catch (err) {
+          console.error('Calendar insert error:', err);
+          status.textContent = 'Added locally, Calendar sync failed.';
+        }
+      } else {
+        status.textContent = 'Saved locally (Sign in to sync with Calendar)';
+      }
+    });
+
+    // Google Calendar Integration
+    const CLIENT_ID = 'YOUR_CLIENT_ID_HERE';
+    const API_KEY = 'YOUR_API_KEY_HERE';
+    const DISCOVERY_DOCS = ["https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest"];
+    const SCOPES = "https://www.googleapis.com/auth/calendar.events";
+
+    let authorizeButton, signoutButton;
+
+    function handleClientLoad() {
+      gapi.load('client:auth2', initClient);
+    }
+
+    function initClient() {
+      gapi.client.init({
+        apiKey: API_KEY,
+        clientId: CLIENT_ID,
+        discoveryDocs: DISCOVERY_DOCS,
+        scope: SCOPES,
+      }).then(() => {
+        authorizeButton = $('#authorize_button');
+        signoutButton = $('#signout_button');
+
+        gapi.auth2.getAuthInstance().isSignedIn.listen(updateSigninStatus);
+        updateSigninStatus(gapi.auth2.getAuthInstance().isSignedIn.get());
+
+        authorizeButton.onclick = () => gapi.auth2.getAuthInstance().signIn();
+        signoutButton.onclick = () => gapi.auth2.getAuthInstance().signOut();
+      });
+    }
+
+    function updateSigninStatus(isSignedIn) {
+      if (isSignedIn) {
+        authorizeButton.style.display = 'none';
+        signoutButton.style.display = 'inline-block';
+        listUpcomingEvents();
+      } else {
+        authorizeButton.style.display = 'inline-block';
+        signoutButton.style.display = 'none';
+        $('#calendarEvents').innerHTML = '';
+      }
+    }
+
+    function listUpcomingEvents() {
+      gapi.client.calendar.events.list({
+        calendarId: 'primary',
+        timeMin: (new Date()).toISOString(),
+        showDeleted: false,
+        singleEvents: true,
+        maxResults: 5,
+        orderBy: 'startTime'
+      }).then(response => {
+        const events = response.result.items;
+        const container = $('#calendarEvents');
+        container.innerHTML = '<h3>Upcoming Events</h3>';
+
+        if (events.length > 0) {
+          events.forEach(event => {
+            const when = event.start.dateTime || event.start.date;
+            container.innerHTML += `<div>${event.summary} — ${when}</div>`;
+          });
+        } else {
+          container.innerHTML += '<p>No upcoming events found.</p>';
+        }
+      });
+    }
+
+    window.onload = handleClientLoad;
+    renderTodos();
+  </script>
+</body>
+</html>
